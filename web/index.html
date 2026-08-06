@@ -214,10 +214,8 @@
       <input id="nombre" type="text" placeholder="Ej. Carnicería El Origen" autocomplete="off" />
     </div>
 
-    <div class="field">
-      <label for="agente">URL del agente</label>
-      <input id="agente" type="url" placeholder="https://..." autocomplete="off" />
-    </div>
+    <!-- La URL del agente ya NO la escribe el cliente: viene oculta en el link
+         que Vorta le manda (parametro ?agente=https://...). Ver el script mas abajo. -->
 
     <button id="btnConnect" class="btn" disabled>
       <span id="btnLabel">Conectar WhatsApp</span>
@@ -239,7 +237,17 @@
     const btn      = $("btnConnect");
     const btnLabel = $("btnLabel");
     const elName   = $("nombre");
-    const elUrl    = $("agente");
+
+    // La URL del agente ya no la escribe el cliente: llega oculta como parámetro
+    // en el link que Vorta genera para cada cliente, ej:
+    //   https://vorta-metawhatsapp.vercel.app/?agente=https://mi-agente.com/webhook&cliente=Carniceria%20El%20Origen
+    const params = new URLSearchParams(window.location.search);
+    const agentUrl = (params.get("agente") || "").trim();
+
+    // Si el link trae también el nombre del cliente, lo precargamos (pero lo
+    // dejamos editable por si hay que corregirlo).
+    const nombrePrecargado = params.get("cliente");
+    if (nombrePrecargado) elName.value = nombrePrecargado;
 
     let sessionInfo = { phone_number_id: null, waba_id: null, business_id: null };
 
@@ -268,12 +276,20 @@
       try { const u = new URL(v); return u.protocol === "https:" || u.protocol === "http:"; }
       catch { return false; }
     }
+    const agentUrlOk = validUrl(agentUrl);
     function refreshButton() {
-      const ok = elName.value.trim().length >= 2 && validUrl(elUrl.value.trim());
+      const ok = agentUrlOk && elName.value.trim().length >= 2;
       btn.disabled = !ok;
     }
     elName.addEventListener("input", refreshButton);
-    elUrl.addEventListener("input", refreshButton);
+
+    if (!agentUrlOk) {
+      // Este link no trae el parámetro ?agente=... — sin eso no sabemos a dónde
+      // enrutar los mensajes del cliente, así que no dejamos avanzar.
+      setStatus("err",
+        "Este enlace no incluye la configuración de tu asistente. " +
+        "Pide a Vorta tu enlace de conexión correcto.");
+    }
 
     // --- Facebook JS SDK ---
     window.fbAsyncInit = function () {
@@ -365,7 +381,7 @@
       const payload = {
         code: code,
         nombre_cliente: elName.value.trim(),
-        url_destino:    elUrl.value.trim(),
+        url_destino:    agentUrl,
         waba_id:         sessionInfo.waba_id,
         phone_number_id: sessionInfo.phone_number_id,
         business_id:     sessionInfo.business_id,
@@ -392,7 +408,7 @@
           setStatus("ok",
             "✓ <b>Cliente conectado.</b><br>" +
             "Número (phone_number_id): <code>" + (body.phone_number_id || sessionInfo.phone_number_id || "—") + "</code>");
-          elName.value = ""; elUrl.value = "";
+          elName.value = "";
         } else {
           setStatus("err",
             "El alta falló (HTTP " + res.status + ").<br>" +
