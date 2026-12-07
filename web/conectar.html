@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Conecta tu WhatsApp · VORTA</title>
+<style>
+  :root { --bg:#0b1220; --card:#121a2b; --txt:#e8edf6; --muted:#9aa6bd; --brand:#25d366; --err:#ff6b6b; }
+  * { box-sizing:border-box; }
+  body { margin:0; min-height:100vh; display:flex; align-items:center; justify-content:center;
+         background:var(--bg); color:var(--txt); font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; padding:24px; }
+  .card { width:100%; max-width:440px; background:var(--card); border-radius:16px; padding:32px 28px;
+          box-shadow:0 10px 40px rgba(0,0,0,.35); text-align:center; }
+  .logo { font-weight:800; letter-spacing:.18em; font-size:14px; color:var(--muted); margin-bottom:20px; }
+  h1 { font-size:22px; margin:0 0 10px; line-height:1.3; }
+  p { color:var(--muted); font-size:15px; line-height:1.5; margin:0 0 20px; }
+  ol { text-align:left; color:var(--muted); font-size:14px; line-height:1.6; padding-left:20px; margin:0 0 24px; }
+  button { width:100%; border:0; border-radius:10px; padding:14px 18px; font-size:16px; font-weight:700;
+           background:var(--brand); color:#062b14; cursor:pointer; }
+  button:disabled { opacity:.5; cursor:default; }
+  .msg { margin-top:18px; font-size:14px; min-height:20px; }
+  .err { color:var(--err); }
+  .ok-icon { font-size:48px; margin-bottom:8px; }
+  .hidden { display:none; }
+</style>
+</head>
+<body>
+<div class="card">
+  <div class="logo">VORTA</div>
+
+  <div id="cargando"><p>Cargando…</p></div>
+
+  <div id="paso" class="hidden">
+    <h1>Conecta el WhatsApp de <span id="nombre"></span></h1>
+    <p>Así tu asistente de VORTA podrá atender a tus clientes desde tu mismo número.</p>
+    <ol id="pasos"></ol>
+    <button id="btn" disabled>Conectar con Facebook</button>
+    <div id="msg" class="msg"></div>
+  </div>
+
+  <div id="listo" class="hidden">
+    <div class="ok-icon">✅</div>
+    <h1>¡Listo! Tu WhatsApp quedó conectado</h1>
+    <p id="listoTxt">Ya puedes cerrar esta ventana.</p>
+  </div>
+
+  <div id="error" class="hidden">
+    <h1>Este link no funciona</h1>
+    <p id="errorTxt"></p>
+  </div>
+</div>
+
+<script>
+  const API = "https://iupcodfmtspifmczppje.supabase.co/functions/v1/wa-connect";
+  const t = new URLSearchParams(location.search).get("t");
+  const $ = (id) => document.getElementById(id);
+  const show = (id) => ["cargando","paso","listo","error"].forEach(x => $(x).classList.toggle("hidden", x !== id));
+
+  let cfg = null;          // respuesta del GET
+  let sesion = {};         // waba_id / phone_number_id que manda Meta por postMessage
+  let code = null;         // code que regresa FB.login
+
+  function fallo(txt) { $("errorTxt").textContent = txt; show("error"); }
+  function aviso(txt, esError) { $("msg").textContent = txt; $("msg").className = "msg" + (esError ? " err" : ""); }
+
+  const ERRORES = {
+    link_invalido: "El link no existe. Pide uno nuevo a tu contacto de VORTA.",
+    link_usada: "Este link ya se usó. Si necesitas reconectar, pide uno nuevo.",
+    link_vencida: "Este link ya venció. Pide uno nuevo a tu contacto de VORTA.",
+    config_pendiente: "Estamos terminando de configurar la conexión. Intenta más tarde.",
+  };
+
+  async function iniciar() {
+    if (!t) return fallo(ERRORES.link_invalido);
+    try {
+      const r = await fetch(API + "?t=" + encodeURIComponent(t));
+      cfg = await r.json();
+    } catch { return fallo("No pudimos cargar la página. Revisa tu internet e intenta de nuevo."); }
+    if (!cfg.ok) return fallo(ERRORES[cfg.error] || "Ocurrió un error. Pide un link nuevo.");
+
+    $("nombre").textContent = cfg.nombre_cliente;
+    const pasos = cfg.coexistence
+      ? ["Inicia sesión con tu Facebook.", "Elige o crea tu negocio.", "Escoge “conectar mi app de WhatsApp Business” y pon tu número.", "Escanea el código QR desde tu app de WhatsApp Business."]
+      : ["Inicia sesión con tu Facebook.", "Elige o crea tu negocio.", "Pon tu número y confirma el código que te llega."];
+    $("pasos").innerHTML = pasos.map(p => "<li>" + p + "</li>").join("");
+    show("paso");
+    cargarSDK();
+  }
+
+  function cargarSDK() {
+    window.fbAsyncInit = function () {
+      FB.init({ appId: cfg.app_id, autoLogAppEvents: true, xfbml: false, version: "v25.0" });
+      $("btn").disabled = false;
+    };
+    const s = document.createElement("script");
+    s.src = "https://connect.facebook.net/es_LA/sdk.js";
+    s.async = true; s.defer = true; s.crossOrigin = "anonymous";
+    document.body.appendChild(s);
+  }
+
+  // Meta manda el waba_id y phone_number_id por postMessage al terminar el flujo
+  window.addEventListener("message", (event) => {
+    if (!/facebook\.com$/.test(new URL(event.origin).hostname)) return;
+    try {
+      const data = typeof event.data === "string" ? JSON.parse(event.data) : event.data;
+      if (data.type !== "WA_EMBEDDED_SIGNUP") return;
+      if (data.event === "FINISH" || data.event === "FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING" || data.event === "FINISH_ONLY_WABA") {
+        sesion = { waba_id: data.data.waba_id, phone_number_id: data.data.phone_number_id };
+        intentarTerminar();
+      } else if (data.event === "CANCEL") {
+        aviso("Se cerró la ventana antes de terminar. Dale al botón para intentarlo de nuevo.", true);
+        $("btn").disabled = false;
+      } else if (data.event === "ERROR") {
+        aviso("Meta reportó un error: " + (data.data?.error_message || "desconocido"), true);
+        $("btn").disabled = false;
+      }
+    } catch { /* mensajes que no son de Embedded Signup */ }
+  });
+
+  $("btn").addEventListener("click", () => {
+    $("btn").disabled = true;
+    aviso("Abriendo la ventana de Meta…");
+    const extras = { setup: {}, sessionInfoVersion: "3" };
+    if (cfg.coexistence) extras.featureType = "whatsapp_business_app_onboarding";
+    FB.login((resp) => {
+      if (resp.authResponse && resp.authResponse.code) {
+        code = resp.authResponse.code;
+        intentarTerminar();
+      } else {
+        aviso("No se completó el inicio de sesión. Dale al botón para intentarlo de nuevo.", true);
+        $("btn").disabled = false;
+      }
+    }, {
+      config_id: cfg.config_id,
+      response_type: "code",
+      override_default_response_type: true,
+      extras,
+    });
+  });
+
+  let enviando = false;
+  async function intentarTerminar() {
+    // Necesitamos las dos cosas: el code (FB.login) y los IDs (postMessage). Llegan en cualquier orden.
+    if (!code || !sesion.waba_id || !sesion.phone_number_id || enviando) return;
+    enviando = true;
+    aviso("Conectando tu número… no cierres esta ventana.");
+    try {
+      const r = await fetch(API, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ t, code, waba_id: sesion.waba_id, phone_number_id: sesion.phone_number_id }),
+      });
+      const res = await r.json();
+      if (res.ok) {
+        $("listoTxt").textContent = (res.numero ? "Número " + res.numero + ". " : "") + "Ya puedes cerrar esta ventana.";
+        show("listo");
+      } else {
+        aviso("No se pudo terminar la conexión: " + (res.detalle || res.error) + ". Avísale a tu contacto de VORTA.", true);
+        enviando = false; code = null; $("btn").disabled = false;
+      }
+    } catch {
+      aviso("Se perdió la conexión. Intenta de nuevo.", true);
+      enviando = false; code = null; $("btn").disabled = false;
+    }
+  }
+
+  iniciar();
+</script>
+</body>
+</html>
