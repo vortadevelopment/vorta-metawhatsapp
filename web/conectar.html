@@ -102,6 +102,7 @@
   // Meta manda el waba_id y phone_number_id por postMessage al terminar el flujo
   window.addEventListener("message", (event) => {
     if (!/facebook\.com$/.test(new URL(event.origin).hostname)) return;
+    console.log("[VORTA] postMessage de Meta:", typeof event.data === "string" ? event.data.slice(0, 500) : JSON.stringify(event.data).slice(0, 500));
     try {
       const data = typeof event.data === "string" ? JSON.parse(event.data) : event.data;
       if (data.type !== "WA_EMBEDDED_SIGNUP") return;
@@ -124,11 +125,12 @@
     const extras = { setup: {}, sessionInfoVersion: "3" };
     if (cfg.coexistence) extras.featureType = "whatsapp_business_app_onboarding";
     FB.login((resp) => {
+      console.log("[VORTA] respuesta FB.login:", JSON.stringify({ status: resp.status, tieneCode: !!(resp.authResponse && resp.authResponse.code), llaves: resp.authResponse ? Object.keys(resp.authResponse) : null }));
       if (resp.authResponse && resp.authResponse.code) {
         code = resp.authResponse.code;
         intentarTerminar();
       } else {
-        aviso("No se completó el inicio de sesión. Dale al botón para intentarlo de nuevo.", true);
+        aviso("No se completó el inicio de sesión (" + (resp.status || "sin estado") + "). Dale al botón para intentarlo de nuevo.", true);
         $("btn").disabled = false;
       }
     }, {
